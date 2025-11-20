@@ -1,15 +1,27 @@
 package com.example.wubbalistdubapp.ui.profile
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.wubbalistdubapp.domain.model.Profile
@@ -21,12 +33,15 @@ fun ProfileRoute(
     vm: ProfileViewModel = viewModel()
 ) {
     val profile by vm.profile.collectAsState()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
 
     ProfileScreen(
         profile = profile,
         onResumeClick = { vm.downloadResume(ctx) },
-        onEdit = onEdit
+        onEdit = {
+            vm.refresh()
+            onEdit()
+        }
     )
 }
 
@@ -36,49 +51,63 @@ fun ProfileScreen(
     onResumeClick: () -> Unit,
     onEdit: () -> Unit
 ) {
-    Scaffold(
-        topBar = {
-            Surface(tonalElevation = 2.dp, shadowElevation = 4.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Профиль", style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Редактировать")
-                    }
+    Surface {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Профиль",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Редактировать"
+                    )
                 }
             }
-        }
-    ) { inner ->
-        Column(
-            Modifier
-                .padding(inner)
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Spacer(Modifier.height(16.dp))
 
-            Avatar(uri = profile.avatarUri, size = 120.dp, onClick = {})
+            Spacer(modifier = Modifier.height(16.dp))
 
-            Text(
-                profile.fullName.ifBlank { "Имя не указано" },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold
+            Avatar(
+                uri = profile.avatarUri.orEmpty(),
+                size = 120.dp,
+                onClick = { }
             )
 
-            if (profile.title.isNotBlank()) {
-                Text(profile.title, style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = profile.fullName.orEmpty().ifBlank { "Имя не указано" },
+                style = MaterialTheme.typography.headlineSmall
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val time = profile.favoritePairTime
+            if (!time.isNullOrBlank()) {
+                Text(
+                    text = "Время любимой пары: $time",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
 
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = onResumeClick, enabled = profile.resumeUrl.isNotBlank()) {
-                Text("Резюме")
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = onResumeClick,
+                enabled = !profile.resumeUrl.isNullOrBlank()
+            ) {
+                Text(text = "Резюме")
             }
         }
     }

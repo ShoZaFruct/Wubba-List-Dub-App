@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Person
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.wubbalistdubapp.notifications.NotificationUtils.ensureChannel(this)
         setContent {
             MaterialTheme {
                 val navController = rememberNavController()
