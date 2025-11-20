@@ -1,6 +1,7 @@
 package com.example.wubbalistdubapp.ui.profile
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,9 +20,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.wubbalistdubapp.notifications.NotificationUtils
 import com.example.wubbalistdubapp.ui.components.Avatar
 import com.example.wubbalistdubapp.utils.FileUtils
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @Composable
 fun EditProfileRoute(
@@ -28,38 +32,62 @@ fun EditProfileRoute(
     vm: EditProfileViewModel = viewModel()
 ) {
     val state by vm.state.collectAsState()
+    val ctx = LocalContext.current
 
     EditProfileScreen(
         fullName = state.fullName,
-        title = state.title,
-        avatarUri = state.avatarUri,
         resumeUrl = state.resumeUrl,
+        avatarUri = state.avatarUri,
+        favoritePairTime = state.favoritePairTime,
+        isTimeValid = state.isTimeValid,
         onBack = onBack,
-        onChangeName = { vm.update(fullName = it) },
-        onChangeTitle = { vm.update(title = it) },
-        onChangeResume = { vm.update(resumeUrl = it) },
-        onChangeAvatar = { vm.update(avatarUri = it) },
-        onSave = { vm.save(onBack) }
+        onNameChange = { vm.onNameChange(it) },
+        onResumeChange = { vm.onResumeChange(it) },
+        onAvatarChange = { vm.onAvatarChange(it) },
+        onFavoriteTimeChange = { vm.onFavoriteTimeChange(it) },
+        onSave = { vm.save(onFinished = onBack, context = ctx) }
     )
 }
 
 @Composable
 fun EditProfileScreen(
     fullName: String,
-    title: String,
-    avatarUri: String,
     resumeUrl: String,
+    avatarUri: String,
+    favoritePairTime: String,
+    isTimeValid: Boolean,
     onBack: () -> Unit,
-    onChangeName: (String) -> Unit,
-    onChangeTitle: (String) -> Unit,
-    onChangeResume: (String) -> Unit,
-    onChangeAvatar: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onResumeChange: (String) -> Unit,
+    onAvatarChange: (String) -> Unit,
+    onFavoriteTimeChange: (String) -> Unit,
     onSave: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    // Канал уведомлений
+    LaunchedEffect(Unit) { NotificationUtils.ensureChannel(ctx) }
+
+    // --- POST_NOTIFICATIONS (Android 13+) ---
+    if (Build.VERSION.SDK_INT >= 33) {
+        val notifPermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { /* ничего не делаем, это просто запрос */ }
+
+        LaunchedEffect(Unit) {
+            if (ContextCompat.checkSelfPermission(
+                    ctx,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // ---- Разрешение на медиа при входе ----
     val storagePermission =
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
         else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -80,12 +108,13 @@ fun EditProfileScreen(
         }
     }
 
+    // ---- Галерея ----
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         uri?.let {
             val persisted = FileUtils.persistImageFromUri(ctx, it)
-            onChangeAvatar(persisted.toString())
+            onAvatarChange(persisted.toString())
         }
     }
 
@@ -94,7 +123,7 @@ fun EditProfileScreen(
     ) { uri ->
         uri?.let {
             val persisted = FileUtils.persistImageFromUri(ctx, it)
-            onChangeAvatar(persisted.toString())
+            onAvatarChange(persisted.toString())
         }
     }
 
@@ -108,13 +137,14 @@ fun EditProfileScreen(
         }
     }
 
+    // ---- Камера ----
     var pendingCameraUri by remember { mutableStateOf(Uri.EMPTY) }
 
     val takePicture = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         if (success && pendingCameraUri != Uri.EMPTY) {
-            onChangeAvatar(pendingCameraUri.toString())
+            onAvatarChange(pendingCameraUri.toString())
         }
     }
 
@@ -126,22 +156,14 @@ fun EditProfileScreen(
             pendingCameraUri = dest
             takePicture.launch(dest)
         } else {
-            scope.launch {
-                val res = snackbar.showSnackbar(
-                    message = "Доступ к камере отклонён",
-                    actionLabel = "Настройки",
-                    withDismissAction = true
-                )
-                if (res == SnackbarResult.ActionPerformed) {
-                    FileUtils.openAppSettings(ctx)
-                }
-            }
+            scope.launch { snackbarHostState.showSnackbar("Доступ к камере отклонён") }
         }
     }
 
     fun captureFromCamera() {
         val granted = ContextCompat.checkSelfPermission(
-            ctx, Manifest.permission.CAMERA
+            ctx,
+            Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
 
         if (granted) {
@@ -153,7 +175,31 @@ fun EditProfileScreen(
         }
     }
 
+    // ---- Диалог выбора источника фото ----
     var showPicker by remember { mutableStateOf(false) }
+
+    // ---- Диалог времени ----
+    fun openTimePicker() {
+        val cal = Calendar.getInstance()
+
+        val (h0, m0) =
+            favoritePairTime.takeIf { EditProfileViewModel.isValidTime(it) }
+                ?.split(":")
+                ?.map { it.toInt() }
+                ?.let { it[0] to it[1] }
+                ?: (cal.get(Calendar.HOUR_OF_DAY) to cal.get(Calendar.MINUTE))
+
+        val dlg = TimePickerDialog(
+            ctx,
+            { _, h, m ->
+                onFavoriteTimeChange(EditProfileViewModel.formatTime(h, m))
+            },
+            h0,
+            m0,
+            true
+        )
+        dlg.show()
+    }
 
     Scaffold(
         topBar = {
@@ -167,13 +213,22 @@ fun EditProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад"
+                        )
                     }
-                    TextButton(onClick = onSave) { Text("Готово") }
+                    TextButton(
+                        onClick = onSave,
+                        enabled = favoritePairTime.isBlank() ||
+                                EditProfileViewModel.isValidTime(favoritePairTime)
+                    ) {
+                        Text("Готово")
+                    }
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbar) }
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { inner ->
         Column(
             Modifier
@@ -191,20 +246,40 @@ fun EditProfileScreen(
 
             OutlinedTextField(
                 value = fullName,
-                onValueChange = onChangeName,
-                label = { Text("ФИО") },
+                onValueChange = onNameChange,
+                label = { Text("Имя") },
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
-                value = title,
-                onValueChange = onChangeTitle,
-                label = { Text("Должность (опц.)") },
-                modifier = Modifier.fillMaxWidth()
-            )
+
             OutlinedTextField(
                 value = resumeUrl,
-                onValueChange = onChangeResume,
-                label = { Text("URL резюме (pdf)") },
+                onValueChange = onResumeChange,
+                label = { Text("Ссылка") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = favoritePairTime,
+                onValueChange = { onFavoriteTimeChange(it) },
+                label = { Text("Время любимой пары") },
+                placeholder = { Text("HH:mm") },
+                isError = !isTimeValid,
+                trailingIcon = {
+                    IconButton(onClick = { openTimePicker() }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = "Выбрать время"
+                        )
+                    }
+                },
+                supportingText = {
+                    if (!isTimeValid) {
+                        Text(
+                            text = "Некорректный формат времени",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -222,30 +297,38 @@ fun EditProfileScreen(
                             pickFromGallery()
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Галерея") }
-
+                    ) {
+                        Text("Галерея")
+                    }
                     Button(
                         onClick = {
                             showPicker = false
                             captureFromCamera()
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Камера") }
-
+                    ) {
+                        Text("Камера")
+                    }
                     OutlinedButton(
                         enabled = avatarUri.isNotBlank(),
                         onClick = {
                             showPicker = false
                             FileUtils.deleteAvatarByUri(ctx, avatarUri)
-                            onChangeAvatar("")
-                            scope.launch { snackbar.showSnackbar("Аватар удалён") }
+                            onAvatarChange("")
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Аватар удалён")
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Удалить аватар") }
+                    ) {
+                        Text("Удалить аватар")
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showPicker = false }) { Text("Отмена") }
+                TextButton(onClick = { showPicker = false }) {
+                    Text("Отмена")
+                }
             }
         )
     }
